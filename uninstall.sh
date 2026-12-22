@@ -10,8 +10,9 @@ REPO_RAW="${FRAME_FIXDACSLEEP_RAW_URL:-https://raw.githubusercontent.com/kekkoda
 
 TMP_U=""
 cleanup_tmp() {
-    [ -n "$TMP_U" ] && rm -f "$TMP_U"
-    [ -n "${FRAME_FIXDACSLEEP_CLEANUP_FILE:-}" ] && rm -f "$FRAME_FIXDACSLEEP_CLEANUP_FILE"
+    if [ -n "$TMP_U" ]; then rm -f "$TMP_U"; fi
+    if [ -n "${FRAME_FIXDACSLEEP_CLEANUP_FILE:-}" ]; then rm -f "$FRAME_FIXDACSLEEP_CLEANUP_FILE"; fi
+    return 0
 }
 trap cleanup_tmp EXIT
 

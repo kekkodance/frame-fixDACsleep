@@ -36,8 +36,9 @@ fi
 
 STAGE=""
 cleanup_stage() {
-    [ -n "$STAGE" ] && rm -rf "$STAGE"
-    [ -n "${FRAME_FIXDACSLEEP_CLEANUP_DIR:-}" ] && rm -rf "$FRAME_FIXDACSLEEP_CLEANUP_DIR"
+    if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+    if [ -n "${FRAME_FIXDACSLEEP_CLEANUP_DIR:-}" ]; then rm -rf "$FRAME_FIXDACSLEEP_CLEANUP_DIR"; fi
+    return 0
 }
 trap cleanup_stage EXIT
 
