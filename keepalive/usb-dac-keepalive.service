@@ -1,0 +1,13 @@
+[Unit]
+Description=Ultrasonic keep-alive for USB DAC auto-mute prevention
+After=pipewire.service wireplumber.service
+Wants=wireplumber.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/usb-dac-keepalive.sh
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

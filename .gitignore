@@ -1,0 +1,7 @@
+*.so
+*.o
+*.raw
+*.bak
+*.log
+.DS_Store
+Thumbs.db
