@@ -54,7 +54,7 @@ Intercepting `system()` inside `dsp_service` right before `qcom,pmic-typec/unbin
 [ 4018.101520] state change PORT_RESET_WAIT_OFF -> SNK_UNATTACHED
 ```
 
-- After `port0-partner` disappears + a `150 ms` settle (~`170 ms` total), `port->vbus_source` is guaranteed `false`, so the subsequent `unbind` finishes (`Driver-side USB charger unbind request succeeded`) with zero kernel Oops.
+- The trace shows one successful transition. A missing partner is not proof that the source regulator is off. The guard now verifies the regulator belongs to the controller, pins the port to sink, and requires the regulator’s hardware-backed `state` to report `disabled` throughout a 160 ms observation window before forwarding the supported unbind command. It returns an error if it cannot confirm the transition. The regulator reports the Frame’s source state, not the voltage provided by an external charger.
 
 ---
 
@@ -66,4 +66,4 @@ After `dsp_service` runs `qcom,pmic-typec/bind` on resume, `port0` initializes w
 state change TOGGLING -> SRC_ATTACH_WAIT -> SNK_TRY -> SNK_TRY_WAIT -> SRC_TRYWAIT -> SRC_TRYWAIT_UNATTACHED -> SNK_UNATTACHED -> TOGGLING
 ```
 
-leaving the port stuck in `TOGGLING` with no USB device enumerated. A detached background thread waits `1.6 s` after `bind`; if `port0-partner` is still absent (and we were sourcing before sleep), it writes `none` to `preferred_role` and cycles `port_type` `sink → 200 ms → dual`. This skips `Try.SNK`, immediately re-enumerates the USB-C DAC, and leaves `port_type=[dual]` so wall chargers still attach and charge normally.
+leaving the port stuck in `TOGGLING` with no USB device enumerated. A background check waits `1.6 s` after `bind`; if the intended dual-role port has no partner and was sourcing before sleep, it temporarily writes `none` to `preferred_role` and cycles `port_type` `sink → 200 ms → dual`. It restores the prior preferred role after the attachment check. A new suspend or bind cancels pending work from the previous wake.

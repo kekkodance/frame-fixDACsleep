@@ -7,12 +7,15 @@ echo "KERNEL: $(uname -r)"
 
 echo "--- DSP_SERVICE GUARD ---"
 echo "dsp_service active=$(systemctl is-active dsp_service.service 2>&1 || true)"
-DSP_PID=$(pgrep -x dsp_service | head -n 1 || true)
-echo "dsp_service PID=${DSP_PID:-none}"
-if [ -n "$DSP_PID" ] && [ -r "/proc/${DSP_PID}/maps" ]; then
-    grep "libtypec_unbind_guard" "/proc/${DSP_PID}/maps" | head -n 2 || echo "(guard NOT mapped)"
+DSP_PID=$(systemctl show -p MainPID --value dsp_service.service 2>/dev/null) || DSP_PID=0
+if [ "${DSP_PID:-0}" -eq 0 ]; then
+    echo "(dsp_service has no MainPID)"
+elif [ -r "/proc/${DSP_PID}/maps" ]; then
+    echo "dsp_service PID=$DSP_PID"
+    awk '/libtypec_unbind_guard/ { if (++found <= 2) print } END { if (!found) print "(guard NOT mapped)" }' \
+        "/proc/${DSP_PID}/maps" || echo "(could not read guard mapping)"
 else
-    echo "(run with sudo to inspect /proc/${DSP_PID}/maps)"
+    echo "(cannot inspect /proc/${DSP_PID}/maps; run with sudo)"
 fi
 
 echo "--- TYPE-C PORT0 STATE ---"
@@ -26,17 +29,27 @@ journalctl -u dsp_service -b --no-pager 2>/dev/null | grep -E "frame-fixDACsleep
 
 echo "--- USB AUDIO & KEEPALIVE ---"
 lsusb 2>/dev/null || true
-TARGET_USER="${SUDO_USER:-$(id -un)}"
+TARGET_USER="${FRAME_FIXDACSLEEP_USER:-${SUDO_USER:-$(id -un)}}"
+if [ -s /var/lib/frame-fixdacsleep/keepalive-user ] && [ -z "${FRAME_FIXDACSLEEP_USER:-}" ]; then
+    TARGET_USER=$(cat /var/lib/frame-fixdacsleep/keepalive-user)
+fi
 if [ "$TARGET_USER" = "root" ] && id steamos >/dev/null 2>&1; then
     TARGET_USER="steamos"
 fi
-USER_UID=$(id -u "$TARGET_USER" 2>/dev/null || echo 1000)
-if [ -d "/run/user/${USER_UID}" ]; then
+USER_UID=$(id -u "$TARGET_USER" 2>/dev/null) || USER_UID=""
+if [ -n "$USER_UID" ] && [ -d "/run/user/${USER_UID}" ]; then
     if [ "$(id -u)" -eq "$USER_UID" ]; then
         XDG_RUNTIME_DIR="/run/user/${USER_UID}" systemctl --user is-active usb-dac-keepalive.service 2>/dev/null | sed 's/^/usb-dac-keepalive: /' || true
-        XDG_RUNTIME_DIR="/run/user/${USER_UID}" pactl list sinks short 2>/dev/null | grep -i usb || echo "(no USB PipeWire sink)"
+        SINKS=$(XDG_RUNTIME_DIR="/run/user/${USER_UID}" pactl list sinks short 2>/dev/null)
     else
-        su - "$TARGET_USER" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} systemctl --user is-active usb-dac-keepalive.service" 2>/dev/null | sed 's/^/usb-dac-keepalive: /' || true
-        su - "$TARGET_USER" -c "XDG_RUNTIME_DIR=/run/user/${USER_UID} pactl list sinks short" 2>/dev/null | grep -i usb || echo "(no USB PipeWire sink)"
+        runuser -u "$TARGET_USER" -- env "XDG_RUNTIME_DIR=/run/user/${USER_UID}" systemctl --user is-active usb-dac-keepalive.service 2>/dev/null | sed 's/^/usb-dac-keepalive: /' || true
+        SINKS=$(runuser -u "$TARGET_USER" -- env "XDG_RUNTIME_DIR=/run/user/${USER_UID}" pactl list sinks short 2>/dev/null)
     fi
+    if [ "$?" -ne 0 ]; then
+        echo "(could not query the audio graph for $TARGET_USER)"
+    else
+        printf '%s\n' "$SINKS" | grep -i usb || echo "(no USB PipeWire sink)"
+    fi
+else
+    echo "(no active user audio session for $TARGET_USER)"
 fi

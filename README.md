@@ -7,10 +7,10 @@
 
 Workaround for Valve Steam Frame's USB-C DAC sleep bugs: stops the SteamOS `0.5.12` (`Linux 7.2.0`) kernel Oops that hard-powers off the headset during battery suspend, recovers passive USB-C splitters/DACs on wake, and prevents USB DAC auto-mute fade-in.
 
-- **Zero kernel patches**: tiny `LD_PRELOAD` guard loaded exclusively into `dsp_service` via a systemd drop-in
-- **Stops battery-sleep crashes**: drops 5V VBUS sourcing (`port_type=sink`, ~170 ms) right before `dsp_service` unbinds `qcom,pmic-typec`
+- **Zero kernel patches**: systemd configures an `LD_PRELOAD` guard for `dsp_service`
+- **Guards battery-sleep unbind**: pins the Type-C port to sink and checks the Qualcomm PMIC’s source regulator before allowing the supported `dsp_service` unbind command
 - **Reliable wake recovery**: automatically nudges USB-C DRP (`preferred_role=none`, `sink → dual`) if Valve's `Try.SNK` stalls your DAC/splitter in `TOGGLING` on resume
-- **Stops 250-300 ms audio fade-in**: optional ultrasonic (`21 kHz -48 dBFS`) PipeWire keep-alive pinned strictly to USB sinks (`node.dont-fallback=true`)
+- **Prevents DAC auto-mute fade-in**: optional ultrasonic (`21 kHz -48 dBFS`) PipeWire keep-alive that selects a USB sink, disables automatic fallback and moves, and checks both playback links
 - **Survives SteamOS updates**: lives under preserved `/etc/systemd/system/dsp_service.service.d/`, `/var/lib/frame-fixdacsleep/`, and `~/.config/systemd/user/`
 
 > [!NOTE]
@@ -23,6 +23,8 @@ Open **Konsole** on your Steam Frame, and type in:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kekkodance/frame-fixDACsleep/main/install.sh | sh
 ```
+
+The installer needs `gcc` to build the guard. The optional keep-alive also needs Python 3 and the PipeWire and PulseAudio-compatible command-line tools. The guard targets the Steam Frame Type-C controller and DSP command layout on SteamOS `0.5.12` / Linux `7.2.0`; check compatibility after a SteamOS update.
 
 Or install only the sleep crash guard without the ultrasonic DAC keep-alive:
 
@@ -39,15 +41,15 @@ sudo /var/lib/frame-fixdacsleep/status.sh
 ## How does it work?
 
 1. **[guard/typec_unbind_guard.c](guard/typec_unbind_guard.c)** → `libtypec_unbind_guard.so`
-   - Loaded only into `dsp_service` via [guard/10-frame-fixdacsleep.conf](guard/10-frame-fixdacsleep.conf) (`Environment="LD_PRELOAD=..."`).
+   - Configured in [the `dsp_service` drop-in](guard/10-frame-fixdacsleep.conf). The interposer checks the daemon identity before handling the vendor command.
    - Intercepts `dsp_service`'s `system("echo \"c400000.spmi:pmic@7:typec@2b00\" > /sys/bus/platform/drivers/qcom,pmic-typec/unbind")` call during `PrepareForSleep`.
-   - When `/sys/class/typec/port0/power_role` is `[source]` (on battery powering a USB-C DAC/splitter), writes `sink` to `/sys/class/typec/port0/port_type` so `tcpm` turns VBUS off (`VBUS VSAFE0V` in ~3 ms, `SNK_UNATTACHED` in ~103 ms) *while its workqueue is still alive*, waits ~170 ms, and then runs the real `unbind` with `vbus_source == false` so the kernel Oops never triggers.
-   - After `dsp_service` runs `qcom,pmic-typec/bind` on wake, a detached thread checks after `1.6 s` whether `port0-partner` re-attached; if `Try.SNK` left a passive splitter stuck in `TOGGLING`, it clears `preferred_role` (`none`) and cycles `sink → dual` so the DAC re-enumerates without unplugging (while keeping `port_type=[dual]` so charging still works).
+   - Locates the Type-C port and its VBUS source regulator by their platform devices. It allows unbind only after confirming sink-only mode and sampling the regulator as disabled for at least 160 ms. If it cannot confirm those conditions, it returns an error to `dsp_service` and attempts to restore its temporary port setting.
+   - After a successful bind on wake, it checks for a partner if the port was sourcing in dual-role mode before suspend. If the partner is still missing, it temporarily clears `preferred_role` and cycles `sink → dual`, then restores the preferred role. A newer transition cancels old resume work.
    - Full kernel stack trace and TCPM logs are documented in [docs/ROOT_CAUSE.md](docs/ROOT_CAUSE.md).
 
 2. **[keepalive/usb-dac-keepalive.sh](keepalive/usb-dac-keepalive.sh)** + **[keepalive/usb-dac-keepalive.service](keepalive/usb-dac-keepalive.service)** *(optional, enabled by default)*
-   - Generates a loopable 10-second `21 kHz -48 dBFS` stereo PCM file (`48 kHz`, `s16`, integer cycle count) during install and feeds it via `pw-cat` exclusively to `alsa_loopback_device.alsa_output.usb-*` with `node.dont-fallback=true`.
-   - Prevents USB-C DACs (e.g. `AB13X` / CX31993 / ALC5686) from entering hardware auto-mute between UI sounds and fading in the first ~250-300 ms of audio, while never touching the Frame's built-in speakers.
+   - Generates a loopable 10-second `21 kHz -48 dBFS` stereo PCM file (`48 kHz`, `s16`, integer cycle count). The worker uses the default USB loopback sink, or the only USB loopback sink when the default is elsewhere. With several USB sinks, select one as the default.
+   - The worker uses `node.dont-fallback` and `node.dont-move` and requires both playback channels to link to that sink. Reinstalling with `--no-keepalive` disables an existing keep-alive.
 
 ## Uninstall (removes all traces)
 
