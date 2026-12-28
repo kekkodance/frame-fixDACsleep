@@ -16,26 +16,24 @@ Workaround for Valve Steam Frame's USB-C DAC sleep bugs: stops the SteamOS `0.5.
 > [!NOTE]
 > This is a temporary userspace workaround until Valve fixes the upstream `tcpm_unregister_port()` → `qcom_pmic_typec_set_vbus()` → `tcpm_vbus_change()` NULL pointer dereference in the Steam Frame kernel. Once Valve ships a kernel fix, you can remove it with the uninstall command below.
 
-## Install
+## Install with Cornice
 
-Open **Konsole** on your Steam Frame, and type in:
+`frame-fixDACsleep` is installed and updated through [Cornice](https://github.com/kekkodance/cornice) (no `gcc` or build tools needed). Open **Konsole** on your Steam Frame and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kekkodance/frame-fixDACsleep/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kekkodance/cornice/main/install.sh | sh -s -- --enable fixdacsleep
 ```
 
-The installer needs `gcc` to build the guard. The optional keep-alive also needs Python 3 and the PipeWire and PulseAudio-compatible command-line tools. The guard targets the Steam Frame Type-C controller and DSP command layout on SteamOS `0.5.12` / Linux `7.2.0`; check compatibility after a SteamOS update.
-
-Or install only the sleep crash guard without the ultrasonic DAC keep-alive:
+Optional: if your USB DAC also auto-mutes and fades back in between sounds, enable the ultrasonic keep-alive (**I Have a Cheap DAC**) as well:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kekkodance/frame-fixDACsleep/main/install.sh | sh -s -- --no-keepalive
+curl -fsSL https://raw.githubusercontent.com/kekkodance/cornice/main/install.sh | sh -s -- --enable fixdacsleep,cheapdac
 ```
 
-Check live status anytime from Konsole:
+The sleep guard targets the Steam Frame Type-C controller and DSP command layout on SteamOS `0.5.12` / Linux `7.2.0`; check compatibility after a SteamOS update. Toggle **Fix DAC Sleep** or **I Have a Cheap DAC** anytime in **Settings -> Cornice**, or check live status from Konsole:
 
 ```sh
-sudo /var/lib/frame-fixdacsleep/status.sh
+cornice status
 ```
 
 ## How does it work?
@@ -47,23 +45,19 @@ sudo /var/lib/frame-fixdacsleep/status.sh
    - After a successful bind on wake, it checks for a partner if the port was sourcing in dual-role mode before suspend. If the partner is still missing, it temporarily clears `preferred_role` and cycles `sink → dual`, then restores the preferred role. A newer transition cancels old resume work.
    - Full kernel stack trace and TCPM logs are documented in [docs/ROOT_CAUSE.md](docs/ROOT_CAUSE.md).
 
-2. **[keepalive/usb-dac-keepalive.sh](keepalive/usb-dac-keepalive.sh)** + **[keepalive/usb-dac-keepalive.service](keepalive/usb-dac-keepalive.service)** *(optional, enabled by default)*
+2. **[keepalive/usb-dac-keepalive.sh](keepalive/usb-dac-keepalive.sh)** + **[keepalive/usb-dac-keepalive.service](keepalive/usb-dac-keepalive.service)** *(optional, "I Have a Cheap DAC" in Cornice)*
    - Generates a loopable 10-second `21 kHz -48 dBFS` stereo PCM file (`48 kHz`, `s16`, integer cycle count). The worker uses the default USB loopback sink, or the only USB loopback sink when the default is elsewhere. With several USB sinks, select one as the default.
-   - The worker uses `node.dont-fallback` and `node.dont-move` and requires both playback channels to link to that sink. Reinstalling with `--no-keepalive` disables an existing keep-alive.
+   - The worker uses `node.dont-fallback` and `node.dont-move` and requires both playback channels to link to that sink.
 
-## Uninstall (removes all traces)
+## Uninstall
 
-Open **Konsole** on your Steam Frame, and type in:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/kekkodance/frame-fixDACsleep/main/uninstall.sh | sh
-```
-
-Or offline from the headset:
+Toggle **Fix DAC Sleep** (and **I Have a Cheap DAC**, if enabled) off in **Settings -> Cornice**, or remove Cornice completely from **Konsole**:
 
 ```sh
-sudo /var/lib/frame-fixdacsleep/uninstall.sh
+curl -fsSL https://raw.githubusercontent.com/kekkodance/cornice/main/uninstall.sh | sh
 ```
+
+If you are still on an older standalone install, run `sudo /var/lib/frame-fixdacsleep/uninstall.sh`.
 
 ## License
 
